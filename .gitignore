@@ -1,0 +1,9 @@
+# Documents internes — ne pas publier sur le repo public
+PRD_Mezieux_MVP.md
+*.docx
+*.xlsx
+
+# Divers
+Thumbs.db
+.DS_Store
+desktop.ini
