@@ -287,3 +287,28 @@ a.back { display: inline-block; color: var(--terre); text-decoration: none; font
 .fullimg-bg { position: fixed; inset: 0; background: #000; z-index: 75; display: flex; align-items: center; justify-content: center; }
 .fullimg-bg img { max-width: 100%; max-height: 100%; }
 .fullimg-bg .close { position: absolute; top: calc(env(safe-area-inset-top, 0px) + 14px); right: 16px; color: #fff; font-size: 30px; background: none; border: 0; cursor: pointer; }
+
+/* ---------- Aide pédagogique (fiches + lexique illustré) ---------- */
+details.aide { margin-top: 8px; }
+details.aide summary { font-size: 13.5px; font-weight: 700; color: var(--bleu); cursor: pointer; list-style: none; padding: 4px 0; }
+details.aide summary::-webkit-details-marker { display: none; }
+details.aide summary::after { content: ' ▾'; opacity: 0.6; }
+details.aide[open] summary::after { content: ' ▴'; opacity: 0.6; }
+.aide-box { background: #f2ece2; border-radius: 10px; padding: 10px 12px; margin-top: 6px; font-size: 13.5px; line-height: 1.45; }
+.aide-box p { margin-bottom: 7px; }
+.aide-box p:last-child { margin-bottom: 0; }
+.aide-box b { color: var(--nuit); }
+figure.lex { background: #fff; border: 1px solid var(--ligne); border-radius: 10px; padding: 10px; margin: 10px 0 4px; }
+figure.lex .lex-svg svg { width: 100%; height: auto; display: block; }
+figure.lex figcaption { font-size: 12.5px; color: var(--encre-2); margin-top: 7px; line-height: 1.45; }
+
+/* ---------- Analyse IA ---------- */
+.ia-row { display: flex; gap: 9px; align-items: flex-start; padding: 9px 0; border-bottom: 1px solid var(--ligne); font-size: 13.5px; line-height: 1.4; }
+.ia-row:last-of-type { border-bottom: 0; }
+.ia-ok { color: var(--vert); font-weight: 800; }
+.ia-warn { color: var(--orange); font-weight: 800; }
+
+/* ---------- Articles personnalisés & crédits ---------- */
+.cust-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.cust-row input { flex: 1; min-width: 0; padding: 11px; border: 1.5px solid var(--ligne); border-radius: 10px; }
+.credits-chip { display: inline-block; background: var(--terre-pale); color: var(--terre-fonce); font-weight: 800; border-radius: 999px; padding: 3px 10px; font-size: 12px; vertical-align: middle; }

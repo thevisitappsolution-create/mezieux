@@ -154,9 +154,10 @@ function route() {
   const r = seg.join('/');
   if (r === '' || r === 'client/home') return Store.state.user.role === 'CLIENT' ? vClientHome() : vMezieuxHome();
   if (r === 'client/newsite') return vNewSite();
+  if (r === 'client/tarifs') return vTarifs();
   if (seg[0] === 'client' && seg[1] === 'site') return vSiteDetail(seg[2]);
-  if (seg[0] === 'client' && seg[1] === 'order') return vOrderVisite(seg[2]);
-  if (seg[0] === 'client' && seg[1] === 'orderprix') return vOrderPrix(seg[2]);
+  if (seg[0] === 'client' && seg[1] === 'order') return vOrderVisite(seg[2], params.get('edit'));
+  if (seg[0] === 'client' && seg[1] === 'orderprix') return vOrderPrix(seg[2], params.get('edit'));
   if (seg[0] === 'client' && seg[1] === 'pay') return vPay(seg[2]);
   if (r === 'client/missions') return vClientMissions();
   if (seg[0] === 'client' && seg[1] === 'report') return vReport(seg[2]);
@@ -266,7 +267,66 @@ function vClientHome() {
     ${offlineBanner()}
     ${list}
     <button class="btn" onclick="nav('#/client/newsite')">＋ Ajouter un chantier</button>
+    <div class="card tap mt16" onclick="nav('#/client/tarifs')">
+      <h3>💶 Tarifs &amp; packs ${Store.state.credits > 0 ? `<span class="credits-chip">${Store.state.credits} crédit(s)</span>` : ''}</h3>
+      <div class="meta">Comment les prix sont calculés · packs de visites prépayées</div>
+    </div>
   `, '#/client/home');
+}
+
+/* ---- Tarifs & packs : transparence du calcul + crédits prépayés ---- */
+function tarifDetailHtml(type) {
+  const t = TARIFS[type];
+  return `${t.detail.map((d) => `<div class="price-line"><span>${d.label}</span><span>${d.eur.toLocaleString('fr-FR')} €</span></div>`).join('')}
+    <div class="price-line total"><span>Prix de la mission</span><span>${fmtEur(t.prixEur)}</span></div>`;
+}
+
+function vTarifs() {
+  const c = Store.state.credits;
+  render(`
+    <a class="back" href="#/client/home">← Mes chantiers</a>
+    <h1 class="title">Tarifs &amp; packs</h1>
+    <p class="sub">Pas d'abonnement obligatoire : vous payez <b>à la mission</b>. Les packs prépayés font baisser le prix si vous suivez régulièrement votre chantier.</p>
+    ${c > 0 ? `<div class="banner ok">🎟️ Vous avez <b>${c} crédit(s) visite</b> — ils seront utilisés automatiquement à votre prochaine commande.</div>` : ''}
+    <div class="card">
+      <h3>👁️ Visite de chantier — ${fmtEur(TARIFS.VISITE_CHANTIER.prixEur)}</h3>
+      <div class="meta" style="margin:6px 0 10px">Visite inopinée + check-list guidée + photos/vidéos géo-verrouillées + rapport avec alertes.</div>
+      ${tarifDetailHtml('VISITE_CHANTIER')}
+    </div>
+    <div class="card">
+      <h3>🏷️ Vérification de prix — ${fmtEur(TARIFS.VERIF_PRIX.prixEur)}</h3>
+      <div class="meta" style="margin:6px 0 10px">Relevé des prix réels chez 1 à 3 vendeurs, en tenue civile + tableau comparatif min/moyen/max.</div>
+      ${tarifDetailHtml('VERIF_PRIX')}
+    </div>
+    <div class="section-t">Packs prépayés</div>
+    ${PACKS.map((p) => `<div class="card">
+      <h3>🎟️ ${p.nom} — ${fmtEur(p.prixEur)}</h3>
+      <div class="meta" style="margin:6px 0 4px">${p.credits} crédits visite, sans date limite. ${p.economie}.</div>
+      <button class="btn" onclick="packBuy('${p.id}')">Acheter le pack (${fmtEur(p.prixEur)})</button>
+    </div>`).join('')}
+    <div class="card">
+      <h3>📅 Abonnement « Suivi mensuel »</h3>
+      <div class="meta" style="margin-top:6px">2 visites automatiques par mois à tarif réduit — <b>bientôt disponible</b> (v1). Dites-nous si cela vous intéresse !</div>
+    </div>
+    <div class="hint center">Le mézieux est toujours payé au juste prix : sa fiabilité est le cœur du service.</div>
+  `, '#/client/home');
+}
+
+function packBuy(packId) {
+  const p = PACKS.find((x) => x.id === packId);
+  openModal(`<h3>Acheter — ${esc(p.nom)}</h3>
+    <div class="card"><div class="price-line total" style="border:0;margin:0;padding:0"><span>Montant</span><span>${fmtEur(p.prixEur)}</span></div></div>
+    <div class="field"><label>Numéro de carte</label><input type="text" value="4242 4242 4242 4242" inputmode="numeric"></div>
+    <button class="btn green" onclick="packBuyDo('${p.id}')">Payer ${fmtEur(p.prixEur)} (démo)</button>
+    <button class="btn ghost-nuit" onclick="closeModal()">Annuler</button>`);
+}
+function packBuyDo(packId) {
+  const p = PACKS.find((x) => x.id === packId);
+  Store.state.credits += p.credits;
+  Store.save();
+  closeModal();
+  toast(`🎟️ ${p.credits} crédits visite ajoutés à votre compte`, 'ok');
+  route();
 }
 
 /* ---- Nouveau site (RF-02, RF-03, RF-04) ---- */
@@ -402,63 +462,88 @@ function missionCard(m) {
 }
 
 /* ---- Commander une visite (RF-05, RF-07, RF-10, §19.2) ---- */
-const ovTmp = { exclusions: [] };
+const ovTmp = { exclusions: [], editId: null };
 
-function vOrderVisite(siteId) {
+function vOrderVisite(siteId, editId) {
   const s = Store.getSite(siteId);
   if (!s) return nav('#/client/home');
+  const edit = editId ? Store.getMission(editId) : null;
+  ovTmp.editId = edit ? edit.id : null;
+  ovTmp.exclusions = edit ? [...(edit.exclusions || [])] : [];
   const demain = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const debut = edit ? edit.fenetre.debut : demain;
+  const jours = edit ? edit.fenetre.jours : 3;
+  const etapeSel = edit ? edit.etape : s.etape;
+  const credits = Store.state.credits;
   render(`
-    <a class="back" href="#/client/site/${s.id}">← ${esc(s.nom)}</a>
-    <h1 class="title">Commander une visite</h1>
+    <a class="back" href="${edit ? '#/client/report/' + edit.id : '#/client/site/' + s.id}">← ${edit ? 'Retour à la mission' : esc(s.nom)}</a>
+    <h1 class="title">${edit ? 'Modifier la visite' : 'Commander une visite'}</h1>
     <p class="sub">Un mézieux se rendra sur votre chantier <b>sans prévenir de l'heure</b> (visite inopinée) et suivra une check-list guidée.</p>
     <form onsubmit="return false">
       <div class="field"><label>Étape à inspecter</label>
         <select id="ov-etape" onchange="ovPreview()">${ETAPES.map((e) =>
-          `<option value="${e.id}" ${e.id === s.etape ? 'selected' : ''}>${e.emoji} ${e.nom}</option>`).join('')}</select>
+          `<option value="${e.id}" ${e.id === etapeSel ? 'selected' : ''}>${e.emoji} ${e.nom}</option>`).join('')}</select>
         <div class="hint">L'étape détermine la check-list imposée au mézieux.</div>
       </div>
       <div class="card" id="ov-preview"></div>
       <div class="field"><label>Début de la fenêtre de visite</label>
-        <input type="date" id="ov-debut" value="${demain}"></div>
+        <input type="date" id="ov-debut" value="${debut}"></div>
       <div class="field"><label>Durée de la fenêtre</label>
-        <select id="ov-jours"><option value="2">2 jours</option><option value="3" selected>3 jours</option><option value="5">5 jours</option><option value="7">7 jours</option></select>
+        <select id="ov-jours">${[2, 3, 5, 7].map((j) => `<option value="${j}" ${j === jours ? 'selected' : ''}>${j} jours</option>`).join('')}</select>
         <div class="hint">Le jour et l'heure exacts ne sont pas annoncés — c'est ce qui rend la visite inopinée.</div>
       </div>
       <div class="field"><label>Instructions particulières (optionnel)</label>
-        <textarea id="ov-instr" placeholder="Ex. : vérifier surtout le ferraillage des poteaux…"></textarea></div>
+        <textarea id="ov-instr" placeholder="Ex. : vérifier surtout le ferraillage des poteaux…">${edit ? esc(edit.instructions || '') : ''}</textarea></div>
 
       <div class="section-t">Rotation des mézieux</div>
       <div class="card">
         <div class="hint" style="margin-bottom:8px">Excluez un mézieux déjà venu pour éviter toute collusion avec l'entrepreneur (anti-fraude).</div>
-        <ul class="list-plain">${MEZIEUX_DEMO.map((mz) => `
+        <ul class="list-plain">${MEZIEUX_DEMO.map((mz) => {
+          const ex = ovTmp.exclusions.includes(mz.id);
+          return `
           <li class="mz-row">
             <div class="mz-av">${initiales(mz.nom)}</div>
             <div class="info"><b>${esc(mz.nom)}</b><small>${etoiles(mz.note)} ${mz.note} · ${mz.missions} missions · à ${mz.distanceKm.toFixed(1).replace('.', ',')} km</small></div>
-            <button class="btn ghost small" id="ex-${mz.id}" onclick="ovToggleEx('${mz.id}')">Exclure</button>
-          </li>`).join('')}
+            <button class="btn ${ex ? 'danger' : 'ghost'} small" id="ex-${mz.id}" onclick="ovToggleEx('${mz.id}')">${ex ? 'Exclu ✕' : 'Exclure'}</button>
+          </li>`;
+        }).join('')}
         </ul>
       </div>
 
       <div class="card">
-        <div class="price-line"><span>Visite guidée + rapport</span><span>${fmtEur(TARIFS.VISITE_CHANTIER.prixEur)}</span></div>
-        <div class="price-line"><span>Rémunération du mézieux</span><span>${fmtFcfa(TARIFS.VISITE_CHANTIER.remuFcfa)}</span></div>
-        <div class="price-line total"><span>Total à payer</span><span>${fmtEur(TARIFS.VISITE_CHANTIER.prixEur)}</span></div>
+        ${tarifDetailHtml('VISITE_CHANTIER')}
+        <div class="hint mt8">Dont ${fmtFcfa(TARIFS.VISITE_CHANTIER.remuFcfa)} reversés au mézieux via mobile money. <a href="#/client/tarifs" style="color:var(--bleu)">Voir les tarifs &amp; packs</a></div>
       </div>
-      <button class="btn" onclick="ovSubmit('${s.id}')">Continuer vers le paiement</button>
+      ${credits > 0 && !edit ? `<div class="banner ok">🎟️ Vous avez ${credits} crédit(s) visite — cette commande utilisera <b>1 crédit</b>, aucun paiement nécessaire.</div>` : ''}
+      <button class="btn" onclick="ovSubmit('${s.id}')">${edit ? '💾 Enregistrer les modifications' : credits > 0 ? 'Commander (utiliser 1 crédit)' : 'Continuer vers le paiement'}</button>
     </form>
   `, '#/client/home');
-  ovTmp.exclusions = [];
   ovPreview();
+}
+
+function aideBoxHtml(a, labelComment) {
+  if (!a || (!a.quoi && !a.pourquoi && !a.comment)) return '';
+  return `<div class="aide-box">
+    ${a.quoi ? `<p><b>C'est quoi ?</b> ${esc(a.quoi)}</p>` : ''}
+    ${a.pourquoi ? `<p><b>Pourquoi c'est important :</b> ${esc(a.pourquoi)}</p>` : ''}
+    ${a.comment ? `<p><b>${labelComment || 'Ce qui sera capturé'} :</b> ${esc(a.comment)}</p>` : ''}
+    ${lexiqueHtml(a.lex)}
+  </div>`;
 }
 
 function ovPreview() {
   const et = getEtape(document.getElementById('ov-etape').value);
+  const ic = { PHOTO: '📷', VIDEO: '🎥', COUNT: '🔢', BOOL: '✅', NOTE: '📝' };
   document.getElementById('ov-preview').innerHTML =
-    `<b style="font-size:14px">Check-list imposée (${et.items.length} points) :</b>
-     <ul style="margin:8px 0 0 18px;font-size:13.5px;color:var(--encre-2)">
-       ${et.items.map((i) => `<li>${{ PHOTO: '📷', VIDEO: '🎥', COUNT: '🔢', BOOL: '✅', NOTE: '📝' }[i.type]} ${esc(i.label)}${i.obligatoire ? '' : ' <i>(optionnel)</i>'}</li>`).join('')}
-     </ul>`;
+    `<b style="font-size:14px">Check-list imposée (${et.items.length} points)</b>
+     <div class="hint" style="margin:4px 0 6px">Touchez un point pour comprendre ce que vous demandez exactement.</div>
+     ${et.items.map((i) => {
+       const a = i.aide;
+       const head = `${ic[i.type]} ${esc(i.label)}${i.obligatoire ? '' : ' <i style="font-weight:400">(optionnel)</i>'}`;
+       if (!a || (!a.quoi && !a.comment && !a.pourquoi))
+         return `<div style="font-size:13.5px;padding:7px 0;border-bottom:1px solid var(--ligne)">${head}</div>`;
+       return `<details class="aide"><summary>${head}</summary>${aideBoxHtml(a)}</details>`;
+     }).join('')}`;
 }
 
 function ovToggleEx(id) {
@@ -469,53 +554,131 @@ function ovToggleEx(id) {
 }
 
 function ovSubmit(siteId) {
-  const m = {
-    id: Store.uid('mis'),
-    type: 'VISITE_CHANTIER',
-    siteId,
+  const fields = {
     etape: document.getElementById('ov-etape').value,
     fenetre: { debut: document.getElementById('ov-debut').value, jours: +document.getElementById('ov-jours').value },
     instructions: document.getElementById('ov-instr').value.trim(),
+    exclusions: [...ovTmp.exclusions],
+  };
+
+  if (ovTmp.editId) {
+    // Modification d'une mission non payée
+    const m = Store.getMission(ovTmp.editId);
+    Object.assign(m, fields);
+    Store.save();
+    toast('Mission mise à jour ✔', 'ok');
+    nav('#/client/report/' + m.id);
+    return;
+  }
+
+  const m = Object.assign({
+    id: Store.uid('mis'),
+    type: 'VISITE_CHANTIER',
+    siteId,
     prixEur: TARIFS.VISITE_CHANTIER.prixEur,
     remuFcfa: TARIFS.VISITE_CHANTIER.remuFcfa,
     statut: 'A_PAYER',
     mezieuxId: null,
-    exclusions: [...ovTmp.exclusions],
     reponses: {},
     alertes: [],
     createdAt: Date.now(),
-  };
+  }, fields);
   Store.state.missions.push(m);
+
+  // Crédits prépayés : pas de passage en caisse
+  if (Store.state.credits > 0) {
+    Store.state.credits--;
+    m.statut = 'PUBLIEE';
+    Store.save();
+    toast(`🎟️ 1 crédit utilisé (${Store.state.credits} restant(s)) — mission publiée`, 'ok');
+    nav('#/client/report/' + m.id);
+    return;
+  }
   Store.save();
   nav('#/client/pay/' + m.id);
 }
 
 /* ---- Commander une vérification de prix (RF-06, §11) ---- */
-function vOrderPrix(siteId) {
+const opTmp = { checked: [], customs: [], editId: null, siteId: null };
+
+function vOrderPrix(siteId, editId) {
   const s = Store.getSite(siteId);
   if (!s) return nav('#/client/home');
+  const edit = editId ? Store.getMission(editId) : null;
+  // (Ré)initialisation uniquement quand on change de contexte, pour survivre aux re-rendus
+  if (opTmp.siteId !== siteId || opTmp.editId !== (edit ? edit.id : null)) {
+    opTmp.siteId = siteId;
+    opTmp.editId = edit ? edit.id : null;
+    opTmp.customs = edit && edit.priceData.customArticles ? edit.priceData.customArticles.map((c) => ({ ...c })) : [];
+    opTmp.checked = edit ? edit.priceData.articles.filter((r) => !!getArticle(r)) : [];
+  }
   render(`
-    <a class="back" href="#/client/site/${s.id}">← ${esc(s.nom)}</a>
-    <h1 class="title">Vérifier des prix</h1>
+    <a class="back" href="${edit ? '#/client/report/' + edit.id : '#/client/site/' + s.id}">← ${edit ? 'Retour à la mission' : esc(s.nom)}</a>
+    <h1 class="title">${edit ? 'Modifier la vérification' : 'Vérifier des prix'}</h1>
     <p class="sub">Un mézieux <b>en tenue civile</b> relèvera les prix réels chez 1 à 3 vendeurs de matériaux — pour comparer à vos devis.</p>
     <div class="card">
       ${CATALOGUE.map((a) => `
         <label style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--ligne);cursor:pointer">
-          <input type="checkbox" value="${a.ref}" class="op-art" style="width:20px;height:20px;accent-color:var(--terre)">
+          <input type="checkbox" value="${a.ref}" class="op-art" ${opTmp.checked.includes(a.ref) ? 'checked' : ''}
+            onchange="opCheck(this)" style="width:20px;height:20px;accent-color:var(--terre)">
           <span style="flex:1"><b>${esc(a.nom)}</b><br><small style="color:var(--encre-2)">${esc(a.spec)} · prix par ${esc(a.unite)}</small></span>
         </label>`).join('')}
     </div>
+    <div class="section-t">Articles hors catalogue</div>
     <div class="card">
-      <div class="price-line"><span>Relevé de prix (1–3 points de vente)</span><span>${fmtEur(TARIFS.VERIF_PRIX.prixEur)}</span></div>
-      <div class="price-line total"><span>Total à payer</span><span>${fmtEur(TARIFS.VERIF_PRIX.prixEur)}</span></div>
+      ${opTmp.customs.length ? opTmp.customs.map((c, i) => `
+        <div class="price-line"><span>➕ <b>${esc(c.nom)}</b> <small style="color:var(--encre-2)">(par ${esc(c.unite)})</small></span>
+          <button class="btn danger small" onclick="opDelCustom(${i})">✕</button></div>`).join('') : ''}
+      <div class="hint" style="margin-bottom:8px">Un matériau n'est pas dans la liste ? Ajoutez-le, le mézieux le relèvera aussi.</div>
+      <div class="cust-row">
+        <input type="text" id="op-cust-nom" placeholder="Ex. : Carreaux 60×60 Espagne">
+        <input type="text" id="op-cust-unite" placeholder="Unité (m², sac…)" style="max-width:120px">
+      </div>
+      <button class="btn ghost small" onclick="opAddCustom()">＋ Ajouter cet article</button>
     </div>
-    <button class="btn" onclick="opSubmit('${s.id}')">Continuer vers le paiement</button>
+    <div class="card">
+      ${tarifDetailHtml('VERIF_PRIX')}
+      <div class="hint mt8"><a href="#/client/tarifs" style="color:var(--bleu)">Voir les tarifs &amp; packs</a></div>
+    </div>
+    <button class="btn" onclick="opSubmit('${s.id}')">${edit ? '💾 Enregistrer les modifications' : 'Continuer vers le paiement'}</button>
   `, '#/client/home');
 }
 
+function opCheck(cb) {
+  const i = opTmp.checked.indexOf(cb.value);
+  if (cb.checked && i < 0) opTmp.checked.push(cb.value);
+  if (!cb.checked && i >= 0) opTmp.checked.splice(i, 1);
+}
+
+function opAddCustom() {
+  const nom = document.getElementById('op-cust-nom').value.trim();
+  const unite = document.getElementById('op-cust-unite').value.trim() || 'unité';
+  if (nom.length < 2) return toast("Précisez le nom de l'article", 'err');
+  opTmp.customs.push({ ref: Store.uid('cust'), nom, spec: 'article personnalisé', unite });
+  toast('Article ajouté ✔', 'ok');
+  route();
+}
+
+function opDelCustom(i) {
+  opTmp.customs.splice(i, 1);
+  route();
+}
+
 function opSubmit(siteId) {
-  const arts = [...document.querySelectorAll('.op-art:checked')].map((c) => c.value);
-  if (!arts.length) return toast('Sélectionnez au moins un matériau', 'err');
+  const arts = [...opTmp.checked, ...opTmp.customs.map((c) => c.ref)];
+  if (!arts.length) return toast('Sélectionnez ou ajoutez au moins un matériau', 'err');
+
+  if (opTmp.editId) {
+    const m = Store.getMission(opTmp.editId);
+    m.priceData.articles = arts;
+    m.priceData.customArticles = [...opTmp.customs];
+    Store.save();
+    opTmp.siteId = null;
+    toast('Mission mise à jour ✔', 'ok');
+    nav('#/client/report/' + m.id);
+    return;
+  }
+
   const m = {
     id: Store.uid('mis'),
     type: 'VERIF_PRIX',
@@ -526,13 +689,14 @@ function opSubmit(siteId) {
     statut: 'A_PAYER',
     mezieuxId: null,
     exclusions: [],
-    priceData: { articles: arts, releves: [] },
+    priceData: { articles: arts, customArticles: [...opTmp.customs], releves: [] },
     reponses: {},
     alertes: [],
     createdAt: Date.now(),
   };
   Store.state.missions.push(m);
   Store.save();
+  opTmp.siteId = null;
   nav('#/client/pay/' + m.id);
 }
 
@@ -596,8 +760,17 @@ function vReport(missionId) {
   let body = '';
 
   if (m.statut === 'A_PAYER') {
-    body = `<div class="banner warn">Cette mission n'est pas encore payée.</div>
-      <button class="btn green" onclick="nav('#/client/pay/${m.id}')">Payer ${fmtEur(m.prixEur)}</button>`;
+    const editUrl = m.type === 'VERIF_PRIX'
+      ? `#/client/orderprix/${m.siteId}?edit=${m.id}`
+      : `#/client/order/${m.siteId}?edit=${m.id}`;
+    const canCredit = m.type === 'VISITE_CHANTIER' && Store.state.credits > 0;
+    body = `<div class="banner warn">Cette mission n'est pas encore payée — vous pouvez encore la modifier ou la supprimer.</div>
+      ${canCredit ? `<button class="btn green" onclick="misUseCredit('${m.id}')">🎟️ Utiliser 1 crédit (${Store.state.credits} restant(s))</button>` : ''}
+      <button class="btn ${canCredit ? 'sec' : 'green'}" onclick="nav('#/client/pay/${m.id}')">Payer ${fmtEur(m.prixEur)}</button>
+      <div class="btn-row">
+        <button class="btn ghost-nuit" onclick="nav('${editUrl}')">✏️ Modifier</button>
+        <button class="btn danger" onclick="misSupprimer('${m.id}')">🗑 Supprimer</button>
+      </div>`;
   } else if (m.statut === 'PUBLIEE') {
     body = `<div class="banner info">📡 Mission publiée — proposée aux mézieux dans un rayon de 10 km autour du site.</div>
       <div class="banner warn">🧪 <b>Mode démo</b> : basculez côté Mézieux (bouton ⇄ en haut) pour accepter et exécuter cette mission vous-même.</div>`;
@@ -667,17 +840,75 @@ function reportVisiteHtml(m, et) {
     } else {
       val = `<div class="rep-val">${esc(r.value || '')}</div>`;
     }
-    return `<div class="rep-item"><div class="q">${{ PHOTO: '📷', VIDEO: '🎥', COUNT: '🔢', BOOL: '✅', NOTE: '📝' }[it.type]} ${esc(it.label)}</div>${val}</div>`;
+    const attendu = it.aide && (it.aide.quoi || it.aide.comment)
+      ? `<details class="aide petit"><summary>ℹ️ Ce qui était demandé</summary>${aideBoxHtml(it.aide, 'Consigne de capture')}</details>`
+      : '';
+    return `<div class="rep-item"><div class="q">${{ PHOTO: '📷', VIDEO: '🎥', COUNT: '🔢', BOOL: '✅', NOTE: '📝' }[it.type]} ${esc(it.label)}</div>${val}${attendu}</div>`;
   }).join('');
   return alertes + `<div class="section-t">Check-list & preuves</div><div class="card">${items || '<div class="empty">Aucune réponse.</div>'}</div>
-    <div class="hint center">🔒 Chaque média est capturé in-app, géolocalisé dans la géofence et horodaté serveur.</div>`;
+    <div class="hint center">🔒 Chaque média est capturé in-app, géolocalisé dans la géofence et horodaté serveur.</div>
+    ${iaSection(m, et)}`;
+}
+
+/* ---- Analyse IA des preuves (simulation démo) ----
+   Principe : l'IA évalue si chaque image PERMET DE CONSTATER ce qui était demandé.
+   Elle n'impute jamais un défaut au visiteur : un travail mal fait relève de l'artisan. */
+function iaSection(m, et) {
+  if (!et) return '';
+  if (!m.iaAnalyse) {
+    return `<div class="card">
+      <h3>🤖 Vérification des preuves par IA</h3>
+      <div class="meta" style="margin:8px 0">Chaque image est comparée à sa consigne de capture : permet-elle de <b>constater</b> ce qui était demandé ? Utile pour trancher objectivement en cas de litige client ↔ visiteur.</div>
+      <button class="btn sec" onclick="iaRun('${m.id}')">Lancer l'analyse (démo)</button>
+    </div>`;
+  }
+  const a = m.iaAnalyse;
+  return `<div class="card">
+    <h3>🤖 Analyse IA des preuves <span class="chip st-gray">démo simulée</span></h3>
+    ${a.items.map((x) => `<div class="ia-row">
+      <span class="${x.ok ? 'ia-ok' : 'ia-warn'}">${x.ok ? '✔' : '⚠'}</span>
+      <span><b>${esc(x.label)}</b><br>${esc(x.txt)}</span>
+    </div>`).join('')}
+    ${a.global ? `<div class="banner info mt8">${esc(a.global)}</div>` : ''}
+    <div class="hint mt8">⚖️ L'IA évalue uniquement si l'image permet de constater l'état réel du chantier. Un défaut constaté relève de l'artisan — pas du visiteur, dont le rôle est de rapporter une preuve exploitable.</div>
+  </div>`;
+}
+
+function iaRun(missionId) {
+  const m = Store.getMission(missionId);
+  const et = getEtape(m.etape);
+  const items = [];
+  et.items.forEach((it) => {
+    if (it.type !== 'PHOTO' && it.type !== 'VIDEO') return;
+    const r = (m.reponses || {})[it.code];
+    if (!r || !r.done) return;
+    // Verdict déterministe (simulation) : ~1 image sur 8 jugée perfectible
+    let h = 0;
+    for (const c of (it.code + m.id)) h = (h * 31 + c.charCodeAt(0)) % 9973;
+    const ok = h % 8 !== 3;
+    items.push({
+      code: it.code,
+      label: it.label,
+      ok,
+      txt: ok
+        ? "Image exploitable — l'élément demandé est identifiable et permet un constat clair."
+        : "Cadrage perfectible — l'élément est visible mais une reprise avec plus de recul et un mètre visible renforcerait la preuve.",
+    });
+  });
+  const global = m.alertes && m.alertes.length
+    ? `Les réponses du visiteur signalent : « ${m.alertes.join(' » · « ')} ». Les images ci-dessus permettent d'objectiver ce constat — il engage l'entrepreneur, pas le visiteur.`
+    : "Aucune anomalie déclarée. Les preuves sont cohérentes avec la check-list demandée.";
+  m.iaAnalyse = { at: Date.now(), items, global };
+  Store.save();
+  toast('🤖 Analyse terminée', 'ok');
+  route();
 }
 
 function reportPrixHtml(m) {
   const releves = (m.priceData && m.priceData.releves) || [];
   if (!releves.length) return `<div class="empty">Aucun relevé.</div>`;
   const rows = m.priceData.articles.map((ref) => {
-    const art = getArticle(ref);
+    const art = artFor(m, ref);
     const prix = [];
     releves.forEach((rl) => {
       const it = rl.items.find((x) => x.ref === ref && x.prix > 0);
@@ -698,11 +929,36 @@ function reportPrixHtml(m) {
     ${releves.map((rl) => `<div class="card"><h3>🏪 ${esc(rl.boutique)}</h3>
       <div class="meta">📍 ${rl.geo ? rl.geo.lat.toFixed(4) + ', ' + rl.geo.lng.toFixed(4) : '—'} · ${fmtDate(rl.at)}</div>
       ${rl.items.filter((x) => x.prix > 0).map((x) => {
-        const a = getArticle(x.ref);
+        const a = artFor(m, x.ref);
         return `<div class="price-line"><span>${esc(a.nom)}</span><b>${fmtFcfa(x.prix)} / ${esc(a.unite)}</b></div>`;
       }).join('')}
     </div>`).join('')}
     <div class="hint center">Relevés effectués en tenue civile pour ne pas fausser les prix annoncés.</div>`;
+}
+
+function misUseCredit(id) {
+  const m = Store.getMission(id);
+  if (Store.state.credits < 1) return toast('Plus de crédits disponibles', 'err');
+  Store.state.credits--;
+  m.statut = 'PUBLIEE';
+  Store.save();
+  toast(`🎟️ 1 crédit utilisé (${Store.state.credits} restant(s)) — mission publiée`, 'ok');
+  route();
+}
+
+function misSupprimer(id) {
+  openModal(`<h3>Supprimer cette mission ?</h3>
+    <p style="font-size:14px;color:var(--encre-2);margin-bottom:8px">Elle n'a pas été payée : la suppression est définitive et sans frais.</p>
+    <button class="btn danger" onclick="misSupprimerDo('${id}')">Oui, supprimer</button>
+    <button class="btn ghost-nuit" onclick="closeModal()">Annuler</button>`);
+}
+function misSupprimerDo(id) {
+  const i = Store.state.missions.findIndex((m) => m.id === id);
+  if (i >= 0) Store.state.missions.splice(i, 1);
+  Store.save();
+  closeModal();
+  toast('Mission supprimée', 'ok');
+  nav('#/client/missions');
 }
 
 function repValider(id) {
@@ -958,12 +1214,16 @@ function vExecute(id) {
       body = `<textarea style="width:100%;padding:10px;border:1.5px solid var(--ligne);border-radius:10px" rows="2"
         placeholder="Votre note…" onblur="exNote('${m.id}','${it.code}',this.value)">${done ? esc(r.value) : ''}</textarea>`;
     }
+    const aide = it.aide && (it.aide.quoi || it.aide.comment || it.aide.pourquoi)
+      ? `<details class="aide"><summary>❓ Que dois-je capturer exactement ?</summary>${aideBoxHtml(it.aide, 'Comment cadrer')}</details>`
+      : '';
     return `<div class="ck-item ${done ? 'done' : it.obligatoire ? 'pending-req' : ''}">
       <div class="ck-head">
         <span class="t-ic">${{ PHOTO: '📷', VIDEO: '🎥', COUNT: '🔢', BOOL: '✅', NOTE: '📝' }[it.type]}</span>
         <span class="lbl">${esc(it.label)}</span>
         <span class="${it.obligatoire ? 'req' : 'opt'}">${done ? '✔' : it.obligatoire ? 'requis' : 'optionnel'}</span>
       </div>
+      ${aide}
       <div class="ck-body">${body}</div>
     </div>`;
   }).join('');
@@ -1065,7 +1325,7 @@ function vExecutePrix(m) {
       <h3>🏪 ${esc(rl.boutique)}</h3>
       <div class="meta">📍 ${rl.geo ? rl.geo.lat.toFixed(4) + ', ' + rl.geo.lng.toFixed(4) : '—'}</div>
       ${rl.items.filter((x) => x.prix > 0).map((x) => {
-        const a = getArticle(x.ref);
+        const a = artFor(m, x.ref);
         return `<div class="price-line"><span>${esc(a.nom)}</span><b>${fmtFcfa(x.prix)}</b></div>`;
       }).join('')}
     </div>`).join('')}
@@ -1081,9 +1341,9 @@ function epAddShop(missionId) {
       <input type="text" id="ep-nom" placeholder="Ex. : Quincaillerie Baba Sy"></div>
     <div class="section-t">Prix relevés (FCFA)</div>
     ${m.priceData.articles.map((ref) => {
-      const a = getArticle(ref);
+      const a = artFor(m, ref);
       return `<div class="field"><label>${esc(a.nom)} <small style="font-weight:400">(${esc(a.spec)} / ${esc(a.unite)})</small></label>
-        <input type="number" inputmode="numeric" id="ep-${ref}" placeholder="Ex. : ${a.prixIndicatif.toLocaleString('fr-FR')}"></div>`;
+        <input type="number" inputmode="numeric" id="ep-${ref}" placeholder="${a.prixIndicatif ? 'Ex. : ' + a.prixIndicatif.toLocaleString('fr-FR') : 'Prix en FCFA'}"></div>`;
     }).join('')}
     <button class="btn" onclick="epAddShopDo('${missionId}')">Enregistrer ce relevé</button>
     <button class="btn ghost-nuit" onclick="closeModal()">Annuler</button>`);

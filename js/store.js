@@ -14,9 +14,20 @@ const Store = {
   load() {
     try {
       const raw = localStorage.getItem(this.KEY);
-      if (raw) { this.state = JSON.parse(raw); return; }
+      if (raw) { this.state = JSON.parse(raw); this.migrate(); return; }
     } catch (e) { /* état corrompu → seed */ }
     this.state = this.seed();
+    this.save();
+  },
+
+  /* Complète les champs manquants pour les états sauvegardés avant une mise à jour */
+  migrate() {
+    const s = this.state;
+    if (s.credits === undefined) s.credits = 0;
+    if (!s.uploadQueue) s.uploadQueue = [];
+    s.missions.forEach((m) => {
+      if (m.type === 'VERIF_PRIX' && m.priceData && !m.priceData.customArticles) m.priceData.customArticles = [];
+    });
     this.save();
   },
 
@@ -56,6 +67,7 @@ const Store = {
       demoGeo: true, // simule la position (permet de tester sans être à Bamako)
       badgeToken: 'MZX-' + Math.random().toString(36).slice(2, 6).toUpperCase(),
       missionsValidees: 4, // progression vers le kit (offert à 10)
+      credits: 0, // visites prépayées (packs)
       uploadQueue: [],
       sites: [
         {

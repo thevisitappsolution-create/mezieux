@@ -1,11 +1,12 @@
 /* Mézieux — service worker : app shell en cache (basse connectivité, RNF-01) */
 'use strict';
 
-const CACHE = 'mezieux-v1';
+const CACHE = 'mezieux-v2';
 const SHELL = [
   './',
   './index.html',
   './css/app.css',
+  './js/lexique.js',
   './js/data.js',
   './js/store.js',
   './js/app.js',
